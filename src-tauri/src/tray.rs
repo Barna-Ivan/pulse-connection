@@ -20,7 +20,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id("pulse")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .tooltip("Pulse")
+        .tooltip(tray_tooltip(0))
         .on_menu_event(|app, event| match event.id.as_ref() {
             "settings" => {
                 let _ = commands::open_settings_window(app);
@@ -51,6 +51,17 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn refresh_tray_menu(app: &AppHandle) {
     let language = app.state::<AppState>().settings.lock().language.clone();
+    let online = app
+        .state::<AppState>()
+        .snapshot
+        .lock()
+        .devices
+        .iter()
+        .filter(|device| device.connected)
+        .count();
+    if let Some(tray) = app.tray_by_id("pulse") {
+        let _ = tray.set_tooltip(Some(tray_tooltip(online)));
+    }
     let (settings_label, quit_label) = tray_labels(&language);
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray;
@@ -73,4 +84,8 @@ fn tray_labels(language: &str) -> (&'static str, &'static str) {
     } else {
         ("Налаштування", "Вийти")
     }
+}
+
+fn tray_tooltip(online: usize) -> String {
+    format!("Pulse · {online} Online")
 }

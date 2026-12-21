@@ -7,7 +7,7 @@ import {
   saveSettings,
 } from "./api";
 import { t } from "./i18n";
-import { ICON_CHOICES } from "./icons";
+import { ICON_CHOICES, iconSvg } from "./icons";
 import { applyTheme } from "./theme";
 import type { AppSettings, DeviceView, HistoryEvent, Snapshot, ThemeColors } from "./types";
 import { DARK_COLORS, LIGHT_COLORS } from "./types";
@@ -44,26 +44,31 @@ function render(): void {
             ? t(language, "eventDisconnected")
             : t(language, "eventLowBattery");
       const when = new Date(event.at * 1000).toLocaleString(language === "uk" ? "uk-UA" : "en-US");
-      return `<li><strong>${escapeHtml(device?.displayName ?? event.deviceId)}</strong> · ${kind} · ${when}</li>`;
+      return `<li><strong>${escapeHtml(device?.displayName ?? event.deviceId)}</strong><span>${kind}</span><time>${when}</time></li>`;
     })
     .join("");
 
   app.innerHTML = `<main class="settings-shell">
-    <h1>Pulse</h1>
+    <header class="settings-head">
+      <img src="/pulse-icon.png" alt="" />
+      <h1>Pulse</h1>
+    </header>
     <section>
       <h2>${t(language, "settings")}</h2>
-      <label>${t(language, "language")}
-        <select data-language>
-          <option value="uk" ${settings.language === "uk" ? "selected" : ""}>Українська</option>
-          <option value="en" ${settings.language === "en" ? "selected" : ""}>English</option>
-        </select>
-      </label>
-      <label>${t(language, "theme")}
-        <select data-theme>
-          <option value="dark" ${settings.theme === "dark" ? "selected" : ""}>${t(language, "dark")}</option>
-          <option value="light" ${settings.theme === "light" ? "selected" : ""}>${t(language, "light")}</option>
-        </select>
-      </label>
+      <div class="choice">
+        <span>${t(language, "language")}</span>
+        <div class="choice-btns" role="group">
+          <button type="button" data-language="uk" aria-pressed="${settings.language === "uk"}">Українська</button>
+          <button type="button" data-language="en" aria-pressed="${settings.language === "en"}">English</button>
+        </div>
+      </div>
+      <div class="choice">
+        <span>${t(language, "theme")}</span>
+        <div class="choice-btns" role="group">
+          <button type="button" data-theme="dark" aria-pressed="${settings.theme === "dark"}">${t(language, "dark")}</button>
+          <button type="button" data-theme="light" aria-pressed="${settings.theme === "light"}">${t(language, "light")}</button>
+        </div>
+      </div>
       <label class="check"><input type="checkbox" data-autostart ${settings.autostart ? "checked" : ""}/> ${t(language, "autostart")}</label>
       <p class="muted">${t(language, "autostartHint")}</p>
     </section>
@@ -82,14 +87,16 @@ function render(): void {
     </section>
     <section>
       <h2>${t(language, "fields")}</h2>
-      ${fieldToggle("name", t(language, "fieldName"), settings.visibleFields.name)}
-      ${fieldToggle("icon", t(language, "fieldIcon"), settings.visibleFields.icon)}
-      ${fieldToggle("connection", t(language, "fieldConnection"), settings.visibleFields.connection)}
-      ${fieldToggle("battery", t(language, "fieldBattery"), settings.visibleFields.battery)}
-      ${fieldToggle("signal", t(language, "fieldSignal"), settings.visibleFields.signal)}
-      ${fieldToggle("status", t(language, "fieldStatus"), settings.visibleFields.status)}
-      ${fieldToggle("chart", t(language, "fieldChart"), settings.visibleFields.chart)}
-      ${fieldToggle("actions", t(language, "fieldActions"), settings.visibleFields.actions)}
+      <div class="fields">
+        ${fieldToggle("name", t(language, "fieldName"), settings.visibleFields.name)}
+        ${fieldToggle("icon", t(language, "fieldIcon"), settings.visibleFields.icon)}
+        ${fieldToggle("connection", t(language, "fieldConnection"), settings.visibleFields.connection)}
+        ${fieldToggle("battery", t(language, "fieldBattery"), settings.visibleFields.battery)}
+        ${fieldToggle("signal", t(language, "fieldSignal"), settings.visibleFields.signal)}
+        ${fieldToggle("status", t(language, "fieldStatus"), settings.visibleFields.status)}
+        ${fieldToggle("chart", t(language, "fieldChart"), settings.visibleFields.chart)}
+        ${fieldToggle("actions", t(language, "fieldActions"), settings.visibleFields.actions)}
+      </div>
     </section>
     <section>
       <h2>${t(language, "devices")}</h2>
@@ -107,7 +114,7 @@ function deviceEditor(device: DeviceView, language: AppSettings["language"]): st
     (icon) => `<option value="${icon}" ${device.icon === icon ? "selected" : ""}>${icon}</option>`,
   ).join("");
   return `<form class="device-edit" data-device="${device.id}">
-    <strong>${escapeHtml(device.name)}</strong>
+    <div class="device-edit-head"><span class="icon">${iconSvg(device.icon)}</span><strong>${escapeHtml(device.name)}</strong></div>
     <label>${t(language, "customName")}<input name="customName" value="${escapeHtml(device.customName ?? "")}" /></label>
     <label>${t(language, "customIcon")}<select name="customIcon">${options}</select></label>
     <button type="submit">${t(language, "save")}</button>
@@ -132,16 +139,7 @@ async function persist(update: (settings: AppSettings) => void): Promise<void> {
 app.addEventListener("change", async (event) => {
   if (!snapshot) return;
   const target = event.target as HTMLInputElement | HTMLSelectElement;
-  if (target.matches("[data-language]")) {
-    await persist((settings) => {
-      settings.language = target.value === "en" ? "en" : "uk";
-    });
-  } else if (target.matches("[data-theme]")) {
-    await persist((settings) => {
-      settings.theme = target.value === "light" ? "light" : "dark";
-      settings.colors = settings.theme === "light" ? { ...LIGHT_COLORS } : { ...DARK_COLORS };
-    });
-  } else if (target.matches("[data-autostart]")) {
+  if (target.matches("[data-autostart]")) {
     await persist((settings) => {
       settings.autostart = (target as HTMLInputElement).checked;
     });
@@ -160,7 +158,23 @@ app.addEventListener("change", async (event) => {
 
 app.addEventListener("click", async (event) => {
   const target = event.target as HTMLElement;
-  if (target.matches("[data-reset-colors]") && snapshot) {
+  if (!snapshot) return;
+  const languageBtn = target.closest<HTMLButtonElement>("[data-language]");
+  if (languageBtn) {
+    await persist((settings) => {
+      settings.language = languageBtn.dataset.language === "en" ? "en" : "uk";
+    });
+    return;
+  }
+  const themeBtn = target.closest<HTMLButtonElement>("[data-theme]");
+  if (themeBtn) {
+    await persist((settings) => {
+      settings.theme = themeBtn.dataset.theme === "light" ? "light" : "dark";
+      settings.colors = settings.theme === "light" ? { ...LIGHT_COLORS } : { ...DARK_COLORS };
+    });
+    return;
+  }
+  if (target.matches("[data-reset-colors]")) {
     await persist((settings) => {
       settings.colors = settings.theme === "light" ? { ...LIGHT_COLORS } : { ...DARK_COLORS };
     });

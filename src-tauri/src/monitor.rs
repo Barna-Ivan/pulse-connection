@@ -102,6 +102,10 @@ pub fn refresh(app: &AppHandle, source: &mut dyn DeviceSource, refresh_battery: 
         build_snapshot(&db, &settings, source.name())?
     };
     *state.snapshot.lock() = snapshot.clone();
+    let tray_app = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        crate::tray::refresh_tray_menu(&tray_app);
+    });
     let _ = app.emit("devices-updated", snapshot);
     Ok(())
 }
