@@ -24,6 +24,8 @@ Not in this version: reminders, history export, config import/export, selected-d
 
 Untranslated terms: Online, Offline, Bluetooth, USB, Pulse, CSV, Windows, Linux, macOS.
 
+UI work follows the project skill at `.cursor/skills/anti-ui-slop/`.
+
 ## Develop
 
 Windows is the target. Install [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), then:

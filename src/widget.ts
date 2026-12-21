@@ -18,6 +18,17 @@ const app = document.querySelector<HTMLDivElement>("#app")!;
 let snapshot: Snapshot | null = null;
 let offlineOpen = false;
 
+const ACTION_ICONS = {
+  expand:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M20 15v5h-5"/></svg>',
+  collapse:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9H4V4M15 9h5V4M9 15H4v5M20 15v5h-5"/></svg>',
+  settings:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M4.8 7.2l1.9 1.1M17.3 15.7l1.9 1.1M4.8 16.8l1.9-1.1M17.3 8.3l1.9-1.1"/></svg>',
+  hide: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+};
+
 function metricLabel(device: DeviceView, metric: PrimaryMetric, language: Snapshot["settings"]["language"]): string {
   if (metric === "signal") {
     return device.signal ? t(language, device.signal) : t(language, "unknown");
@@ -32,8 +43,8 @@ function sparkline(device: DeviceView): string {
   if (device.history.length < 2) {
     return "";
   }
-  const width = 72;
-  const height = 18;
+  const width = 64;
+  const height = 16;
   const points = device.history
     .map((point, index) => {
       const x = (index / (device.history.length - 1)) * width;
@@ -42,6 +53,12 @@ function sparkline(device: DeviceView): string {
     })
     .join(" ");
   return `<svg class="spark" viewBox="0 0 ${width} ${height}" aria-hidden="true"><polyline points="${points}" /></svg>`;
+}
+
+function batteryMeter(device: DeviceView): string {
+  if (device.battery == null) return "";
+  const width = Math.max(0, Math.min(100, device.battery));
+  return `<div class="meter" aria-hidden="true"><span style="width:${width}%"></span></div>`;
 }
 
 function renderDevice(device: DeviceView, expanded: boolean): string {
@@ -81,23 +98,29 @@ function renderDevice(device: DeviceView, expanded: boolean): string {
     : device.forecastMinutes && expanded
       ? `<div class="forecast">${formatForecast(language, device.forecastMinutes)}</div>`
       : "";
+  const showMeter =
+    device.battery != null && !expanded && settings.primaryMetric === "battery";
 
-  return `<article class="device ${device.connected ? "" : "is-offline"} ${device.lowBattery ? "is-low" : ""}">
-    <div class="row">
-      ${icon}
-      <div class="grow">
-        <div class="titleline">${name}${expanded ? "" : `<strong class="${compactClass}">${compactMetric}</strong>`}</div>
-        ${expanded ? `<div class="meta-line">${connection}${battery}${signal}${status}${chart}</div>` : ""}
-        ${warning}
-      </div>
-      ${actions}
+  return `<article class="device ${device.connected ? "" : "is-offline"} ${device.lowBattery ? "is-low" : ""} ${actions ? "has-actions" : ""}">
+    ${icon || `<span></span>`}
+    <div class="device-main">
+      <div class="titleline">${name}${expanded ? "" : `<strong class="${compactClass}">${compactMetric}</strong>`}</div>
+      ${showMeter ? batteryMeter(device) : ""}
+      ${expanded ? `<div class="meta-line">${connection}${battery}${signal}${status}</div>${chart}` : ""}
+      ${warning}
     </div>
+    ${actions}
   </article>`;
 }
 
+function titleButton(kind: "expand" | "collapse" | "settings" | "hide", label: string, attr: string): string {
+  return `<button class="icon-btn" ${attr} title="${label}" aria-label="${label}">${ACTION_ICONS[kind]}<span class="btn-label">${label}</span></button>`;
+}
+
 function render(): void {
+  const previousScroll = app.querySelector<HTMLElement>(".widget-scroll")?.scrollTop ?? 0;
   if (!snapshot) {
-    app.innerHTML = `<div class="shell"><p class="muted">Pulse</p></div>`;
+    app.innerHTML = `<div class="shell"><p class="muted empty">Pulse</p></div>`;
     return;
   }
   applyTheme(snapshot.settings);
@@ -115,7 +138,8 @@ function render(): void {
           : metric === "signal"
             ? t(language, "signal")
             : t(language, "connectedNow");
-      return `<button class="metric-btn ${snapshot!.settings.primaryMetric === metric ? "active" : ""}" data-metric="${metric}">${label}</button>`;
+      const active = snapshot!.settings.primaryMetric === metric;
+      return `<button class="metric-btn ${active ? "active" : ""}" data-metric="${metric}" aria-pressed="${active}">${label}</button>`;
     })
     .join("");
 
@@ -126,25 +150,31 @@ function render(): void {
         <span data-tauri-drag-region>Pulse</span>
       </div>
       <div class="title-actions">
-        <button class="icon-btn" data-expand>${expanded ? t(language, "collapse") : t(language, "expand")}</button>
-        <button class="icon-btn" data-settings>${t(language, "settings")}</button>
-        <button class="icon-btn" data-hide>${t(language, "hide")}</button>
+        ${titleButton(expanded ? "collapse" : "expand", expanded ? t(language, "collapse") : t(language, "expand"), "data-expand")}
+        ${titleButton("settings", t(language, "settings"), "data-settings")}
+        ${titleButton("hide", t(language, "hide"), "data-hide")}
       </div>
     </header>
     <div class="widget-scroll">
-      <div class="metrics">${metricButtons}</div>
+      <div class="metrics" role="group">${metricButtons}</div>
       ${snapshot.source === "mock" ? `<p class="hint">${t(language, "sourceMock")}</p>` : ""}
       <section class="list">
-        ${online.length ? online.map((device) => renderDevice(device, expanded)).join("") : `<p class="muted">${t(language, "empty")}</p>`}
+        ${online.length ? online.map((device) => renderDevice(device, expanded)).join("") : `<p class="empty">${t(language, "empty")}</p>`}
       </section>
       <section class="offline">
-        <button class="offline-toggle" data-offline>Offline (${offline.length})</button>
+        <button class="offline-toggle" data-offline aria-expanded="${offlineOpen}">
+          <span>Offline (${offline.length})</span>
+          ${ACTION_ICONS.chevron}
+        </button>
         <div class="offline-list ${offlineOpen ? "open" : ""}">
           ${offline.map((device) => renderDevice(device, expanded)).join("")}
         </div>
       </section>
     </div>
   </div>`;
+
+  const scroller = app.querySelector<HTMLElement>(".widget-scroll");
+  if (scroller) scroller.scrollTop = previousScroll;
 }
 
 function escapeHtml(value: string): string {
