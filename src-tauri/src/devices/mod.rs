@@ -2,6 +2,8 @@ use crate::models::RawDevice;
 
 mod mock;
 #[cfg(windows)]
+mod hid_battery;
+#[cfg(windows)]
 mod windows;
 
 pub trait DeviceSource: Send {

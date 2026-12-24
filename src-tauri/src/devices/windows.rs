@@ -59,6 +59,7 @@ static WATCH_TX: OnceLock<Mutex<Option<Sender<()>>>> = OnceLock::new();
 
 pub struct WindowsSource {
     last_battery: HashMap<String, Option<u8>>,
+    last_hid: Vec<super::hid_battery::HidBattery>,
 }
 
 impl WindowsSource {
@@ -66,6 +67,7 @@ impl WindowsSource {
         init_winrt();
         Self {
             last_battery: HashMap::new(),
+            last_hid: Vec::new(),
         }
     }
 }
@@ -82,7 +84,17 @@ impl DeviceSource for WindowsSource {
         devices.extend(list_classic(&batteries, refresh_battery, &self.last_battery));
         devices.extend(list_le(&batteries, refresh_battery, &self.last_battery));
         devices.extend(list_usb(&batteries, refresh_battery, &self.last_battery));
+        if refresh_battery {
+            self.last_hid = super::hid_battery::read_hid_batteries();
+        }
+        overlay_hid_battery(&mut devices, &self.last_hid, &self.last_battery);
         overlay_xinput_battery(&mut devices);
+        for device in &mut devices {
+            if device.battery.is_none() {
+                device.battery = self.last_battery.get(&device.id).copied().flatten();
+            }
+        }
+        devices.retain(|device| keep_listed_device(device));
 
         let mut deduped: Vec<RawDevice> = Vec::new();
         for device in devices {
@@ -97,12 +109,6 @@ impl DeviceSource for WindowsSource {
                 .iter()
                 .map(|d| (d.id.clone(), d.battery))
                 .collect();
-        } else {
-            for device in &mut deduped {
-                if device.battery.is_none() {
-                    device.battery = self.last_battery.get(&device.id).copied().flatten();
-                }
-            }
         }
         deduped
     }
@@ -317,7 +323,7 @@ fn list_usb(
     refresh_battery: bool,
     last_battery: &HashMap<String, Option<u8>>,
 ) -> Vec<RawDevice> {
-    let mut out = Vec::new();
+    let mut grouped: HashMap<String, RawDevice> = HashMap::new();
     for node in pnp_nodes() {
         let id_upper = node.instance_id.to_uppercase();
         if id_upper.starts_with("BTHENUM\\") || id_upper.starts_with("BTHLE\\") {
@@ -336,14 +342,14 @@ fn list_usb(
         if matches!(classify_name(&node.name), DeviceKind::Other) && battery.is_none() {
             continue;
         }
-        let pulse_id = format!("usb:{}", node.instance_id);
+        let pulse_id = usb_pulse_id(&node.instance_id);
         let battery = if refresh_battery {
             battery
         } else {
             last_battery.get(&pulse_id).copied().flatten().or(battery)
         };
-        out.push(RawDevice {
-            id: pulse_id,
+        let incoming = RawDevice {
+            id: pulse_id.clone(),
             kind: classify_name(&node.name),
             name: node.name,
             connection: ConnectionKind::Usb,
@@ -351,9 +357,117 @@ fn list_usb(
             battery,
             rssi: None,
             address: None,
-        });
+        };
+        grouped
+            .entry(pulse_id)
+            .and_modify(|existing| merge_usb(existing, incoming.clone()))
+            .or_insert(incoming);
     }
-    out
+    grouped.into_values().collect()
+}
+
+fn usb_pulse_id(instance_id: &str) -> String {
+        if let Some((vid, pid)) = super::hid_battery::vid_pid_from_id(instance_id) {
+        format!("usb:{vid:04X}:{pid:04X}")
+    } else {
+        format!("usb:{instance_id}")
+    }
+}
+
+fn merge_usb(existing: &mut RawDevice, incoming: RawDevice) {
+    existing.connected |= incoming.connected;
+    if existing.battery.is_none() {
+        existing.battery = incoming.battery;
+    }
+    if usb_kind_rank(incoming.kind) > usb_kind_rank(existing.kind) {
+        existing.kind = incoming.kind;
+    }
+    if usb_name_rank(&incoming.name) > usb_name_rank(&existing.name) {
+        existing.name = incoming.name;
+    }
+}
+
+fn usb_kind_rank(kind: DeviceKind) -> u8 {
+    match kind {
+        DeviceKind::Headphones => 4,
+        DeviceKind::Mouse => 3,
+        DeviceKind::Gamepad => 2,
+        DeviceKind::Keyboard => 1,
+        DeviceKind::Other => 0,
+    }
+}
+
+fn usb_name_rank(name: &str) -> u8 {
+    let n = name.to_lowercase();
+    if n.contains("hid-compliant")
+        || n.contains("hid keyboard")
+        || n.contains("usb input device")
+        || n.contains("usb receiver")
+        || n.contains("lightspeed receiver")
+    {
+        0
+    } else if n.is_empty() {
+        0
+    } else {
+        1
+    }
+}
+
+fn keep_listed_device(device: &RawDevice) -> bool {
+    if device.connection != ConnectionKind::Usb {
+        return true;
+    }
+    if device.battery.is_some() {
+        return true;
+    }
+    let name = device.name.to_lowercase();
+    let generic = name.contains("hid-compliant")
+        || name.contains("hid keyboard")
+        || name.contains("usb input device")
+        || name.contains("usb receiver");
+    !generic
+}
+
+fn overlay_hid_battery(
+    devices: &mut Vec<RawDevice>,
+    readings: &[super::hid_battery::HidBattery],
+    last_battery: &HashMap<String, Option<u8>>,
+) {
+    for reading in readings {
+        let pulse_id = format!("usb:{:04X}:{:04X}", reading.vid, reading.pid);
+        if let Some(device) = devices.iter_mut().find(|d| d.id == pulse_id) {
+            if reading.percent.is_some() {
+                device.battery = reading.percent;
+            }
+            if let Some(name) = reading.name.as_ref() {
+                if usb_name_rank(name) >= usb_name_rank(&device.name) {
+                    device.name = name.clone();
+                }
+            }
+            if matches!(device.kind, DeviceKind::Other | DeviceKind::Keyboard) {
+                device.kind = reading.kind;
+            }
+        } else {
+            devices.push(RawDevice {
+                id: pulse_id,
+                name: reading
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| format!("{:04X}:{:04X}", reading.vid, reading.pid)),
+                kind: reading.kind,
+                connection: ConnectionKind::Usb,
+                connected: true,
+                battery: reading.percent.or_else(|| {
+                    last_battery
+                        .get(&format!("usb:{:04X}:{:04X}", reading.vid, reading.pid))
+                        .copied()
+                        .flatten()
+                }),
+                rssi: None,
+                address: None,
+            });
+        }
+    }
 }
 
 fn overlay_xinput_battery(devices: &mut [RawDevice]) {

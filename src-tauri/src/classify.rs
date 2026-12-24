@@ -23,7 +23,6 @@ pub fn classify_name(name: &str) -> DeviceKind {
         "dualsense",
         "dualshock",
         "xbox",
-        "controller",
         "gamepad",
         "joystick",
         "джойстик",
@@ -103,6 +102,7 @@ mod tests {
         assert_eq!(classify_name("MX Master 3 Mouse"), DeviceKind::Mouse);
         assert_eq!(classify_name("Keychron K2 Keyboard"), DeviceKind::Keyboard);
         assert_eq!(classify_name("DualSense Wireless Controller"), DeviceKind::Gamepad);
+        assert_eq!(classify_name("AURA LED Controller"), DeviceKind::Other);
         assert_eq!(classify_name("Unknown gadget"), DeviceKind::Other);
     }
 }
